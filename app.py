@@ -24,12 +24,13 @@ import os
 from functools import wraps
 import queue
 from ai_engine import generate_ai_reply
+from dotenv import load_dotenv
 
-
+load_dotenv()
 
 app = Flask(__name__)
 # Necessary for session management
-app.secret_key = 'your_very_secret_key_for_sessions'
+app.secret_key = os.getenv('FLASK_SECRET_KEY', 'dev-only-insecure-key')
 
 # --- Upload Folder Config ---
 UPLOAD_FOLDER = 'static/uploads'
@@ -44,7 +45,7 @@ def get_db():
         conn = mysql.connector.connect(
             host="localhost",
             user="root",
-            password="Kush@2005",
+            password=os.getenv('MYSQL_PASSWORD'),
             database="fitness_tracker",
             autocommit=False
         )
