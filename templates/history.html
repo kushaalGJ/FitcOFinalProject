@@ -4,65 +4,72 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Workout History</title>
-    <!-- Fonts and Icons -->
+
+    <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
       rel="stylesheet"
     />
+
+    <!-- Icons -->
     <script src="https://unpkg.com/feather-icons"></script>
-    <!-- Main Stylesheet (using the new dashboard style) -->
+
+    <!-- Main Styles -->
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='css/new_dashboard_style.css') }}"
     />
   </head>
+
   <body>
     <div class="dashboard-wrapper">
-      <!-- ==== Sidebar Navigation ==== -->
+      <!-- Sidebar -->
       <nav class="sidebar">
         <div class="sidebar-header">
           <i data-feather="activity"></i>
           <span>FitCo</span>
         </div>
+
         <ul class="sidebar-links">
           <li>
-            <a href="{{ url_for('new_dashboard') }}"
-              ><i data-feather="grid"></i><span>Dashboard</span></a
-            >
+            <a href="{{ url_for('new_dashboard') }}">
+              <i data-feather="grid"></i><span>Dashboard</span>
+            </a>
           </li>
           <li>
-            <a href="{{ url_for('select_exercise') }}"
-              ><i data-feather="video"></i><span>Workouts</span></a
-            >
+            <a href="{{ url_for('select_exercise') }}">
+              <i data-feather="video"></i><span>Workouts</span>
+            </a>
           </li>
           <li class="active">
-            <a href="{{ url_for('history') }}"
-              ><i data-feather="clock"></i><span>History</span></a
-            >
+            <a href="{{ url_for('history') }}">
+              <i data-feather="clock"></i><span>History</span>
+            </a>
           </li>
           <li>
-            <a href="{{ url_for('settings') }}"
-              ><i data-feather="settings"></i><span>Settings</span></a
-            >
+            <a href="{{ url_for('settings') }}">
+              <i data-feather="settings"></i><span>Settings</span>
+            </a>
           </li>
         </ul>
+
         <ul class="sidebar-footer">
           <li>
-            <a href="{{ url_for('profile') }}"
-              ><i data-feather="user"></i><span>Profile</span></a
-            >
+            <a href="{{ url_for('profile') }}">
+              <i data-feather="user"></i><span>Profile</span>
+            </a>
           </li>
           <li>
-            <a href="{{ url_for('logout') }}"
-              ><i data-feather="log-out"></i><span>Logout</span></a
-            >
+            <a href="{{ url_for('logout') }}">
+              <i data-feather="log-out"></i><span>Logout</span>
+            </a>
           </li>
         </ul>
       </nav>
 
-      <!-- ==== Main Content ==== -->
+      <!-- Main -->
       <main class="main-content">
         <h3 class="page-title">
           Workout History — {{ session['nickname'] or session['username'] }}
@@ -86,42 +93,26 @@
           <table>
             <thead>
               <tr>
-                <th
-                  class="sortable-header"
-                  data-sort-col="0"
-                  data-sort-dir="desc"
-                >
+                <th class="sortable-header" data-sort-col="0">
                   Date & Time <span class="sort-indicator">▼</span>
                 </th>
                 <th>Exercise</th>
-                <th
-                  class="sortable-header"
-                  data-sort-col="2"
-                  data-sort-type="number"
-                >
-                  Total Reps <span class="sort-indicator"></span>
+                <th class="sortable-header" data-sort-col="2" data-sort-type="number">
+                  Total Reps
                 </th>
-                <th
-                  class="sortable-header"
-                  data-sort-col="3"
-                  data-sort-type="number"
-                >
-                  Duration (sec) <span class="sort-indicator"></span>
+                <th class="sortable-header" data-sort-col="3" data-sort-type="number">
+                  Duration (sec)
                 </th>
                 <th>Avg Angle</th>
                 <th>Feedback</th>
                 <th>Actions</th>
               </tr>
             </thead>
+
             <tbody>
               {% for entry in history %}
-              <tr data-row-timestamp="{{ entry.timestamp }}">
-                <td>
-                  {{ entry.timestamp.split(' ')[0] }}
-                  <span class="time-part"
-                    >({{ entry.timestamp.split(' ')[1] }})</span
-                  >
-                </td>
+              <tr>
+                <td>{{ entry.timestamp }}</td>
                 <td>{{ entry.exercise }}</td>
                 <td>{{ entry.reps }}</td>
                 <td>{{ entry.duration_seconds }}</td>
@@ -141,203 +132,59 @@
           </table>
         </div>
         {% else %}
-        <p class="no-history">
-          No workout history found. Complete a workout to see your stats here!
-        </p>
+        <p class="no-history">No workout history yet.</p>
         {% endif %}
       </main>
     </div>
 
     <script>
-      feather.replace(); // Initialize feather icons
-      const uniqueExercises = {{ unique_exercises | tojson }};
+      feather.replace();
 
-      // --- Persistent Theme Loader ---
+      // ✅ FIXED: Jinja-safe JSON parsing
+      const uniqueExercises = JSON.parse('{{ unique_exercises | tojson | safe }}');
+
       const savedTheme = localStorage.getItem("theme") || "dark";
       document.documentElement.setAttribute("data-theme", savedTheme);
 
       document.addEventListener("DOMContentLoaded", () => {
         const table = document.querySelector("table");
-        if (!table) return; // Exit if no history table
-        const headers = table.querySelectorAll(".sortable-header");
+        if (!table) return;
+
         const tbody = table.querySelector("tbody");
-
-        // Guard against running JS if table doesn't exist (e.g., no history)
-        if (!table) {
-          return;
-        }
-
-        // --- Page Transition Animation ---
-        const sidebarLinks = document.querySelectorAll(".sidebar-links a");
-        const mainContent = document.querySelector(".main-content");
-
-        sidebarLinks.forEach((link) => {
-          // Don't animate external links or the currently active page
-          if (
-            link.parentElement.classList.contains("active") ||
-            !link.href.startsWith(window.location.origin)
-          ) {
-            return;
-          }
-
-          link.addEventListener("click", function (e) {
-            e.preventDefault();
-            mainContent.classList.add("fade-out");
-            setTimeout(() => {
-              window.location.href = this.href;
-            }, 500); // Match CSS animation duration
-          });
-        });
-
-        headers.forEach((header) => {
-          header.addEventListener("click", () => {
-            const sortCol = parseInt(header.dataset.sortCol, 10);
-            const sortType = header.dataset.sortType || "string";
-            const currentDir = header.dataset.sortDir || "desc";
-            const newDir = currentDir === "asc" ? "desc" : "asc";
-
-            // Remove indicators from other headers
-            headers.forEach((h) => {
-              h.querySelector(".sort-indicator").textContent = "";
-              if (h !== header) {
-                h.removeAttribute("data-sort-dir");
-              }
-            });
-
-            // Set new direction and indicator for clicked header
-            header.dataset.sortDir = newDir;
-            header.querySelector(".sort-indicator").textContent =
-              newDir === "asc" ? "▲" : "▼";
-
-            // Sort the rows
-            const rows = Array.from(tbody.querySelectorAll("tr"));
-            rows.sort((a, b) => {
-              let valA = a.children[sortCol].textContent.trim();
-              let valB = b.children[sortCol].textContent.trim();
-
-              if (sortType === "number") {
-                valA = parseFloat(valA);
-                valB = parseFloat(valB);
-              }
-
-              if (valA < valB) {
-                return newDir === "asc" ? -1 : 1;
-              }
-              if (valA > valB) {
-                return newDir === "asc" ? 1 : -1;
-              }
-              return 0;
-            });
-
-            // Re-append sorted rows
-            rows.forEach((row) => {
-              tbody.appendChild(row);
-            });
-          });
-        });
-
-        // --- Delete Functionality ---
-        tbody.addEventListener("click", function (event) {
-          if (event.target.classList.contains("delete-btn")) {
-            const button = event.target;
-            const timestamp = button.dataset.timestamp;
-
-            if (
-              confirm(
-                `Are you sure you want to delete the entry from ${timestamp}?`
-              )
-            ) {
-              fetch("/delete_entry", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ timestamp: timestamp }),
-              })
-                .then((response) => response.json())
-                .then((data) => {
-                  if (data.status === "success") {
-                    // Find the table row and remove it from the DOM
-                    const row = button.closest("tr");
-                    row.remove();
-                  } else {
-                    alert("Error deleting entry: " + data.message);
-                  }
-                });
-            }
-          }
-        });
-
-        // --- Search/Filter Functionality ---
         const searchInput = document.getElementById("searchInput");
         const suggestionsBox = document.getElementById("suggestionsBox");
 
         function filterTable() {
           const filter = searchInput.value.toLowerCase();
-          const rows = tbody.querySelectorAll("tr");
-          rows.forEach((row) => {
-            const exerciseCell = row.cells[1];
-            if (exerciseCell) {
-              const exerciseName =
-                exerciseCell.textContent || exerciseCell.innerText;
-              row.style.display = exerciseName.toLowerCase().includes(filter)
-                ? ""
-                : "none";
-            }
+          [...tbody.rows].forEach((row) => {
+            row.style.display = row.cells[1].textContent
+              .toLowerCase()
+              .includes(filter)
+              ? ""
+              : "none";
           });
         }
 
-        if (searchInput && tbody && suggestionsBox) {
-          searchInput.addEventListener("input", function () {
-            const inputValue = this.value.toLowerCase();
-            suggestionsBox.innerHTML = "";
+        searchInput.addEventListener("input", () => {
+          suggestionsBox.innerHTML = "";
+          const value = searchInput.value.toLowerCase();
 
-            if (inputValue.length > 0) {
-              const filteredExercises = uniqueExercises.filter((ex) =>
-                ex.toLowerCase().includes(inputValue)
-              );
-
-              if (filteredExercises.length > 0) {
-                filteredExercises.forEach((ex) => {
-                  const item = document.createElement("div");
-                  item.classList.add("suggestion-item");
-                  item.textContent = ex;
-                  item.addEventListener("click", () => {
-                    searchInput.value = ex;
-                    suggestionsBox.style.display = "none";
-                    filterTable();
-                  });
-                  suggestionsBox.appendChild(item);
-                });
-                suggestionsBox.style.display = "block";
-              } else {
+          uniqueExercises
+            .filter((e) => e.toLowerCase().includes(value))
+            .forEach((e) => {
+              const div = document.createElement("div");
+              div.textContent = e;
+              div.onclick = () => {
+                searchInput.value = e;
                 suggestionsBox.style.display = "none";
-              }
-            } else {
-              suggestionsBox.style.display = "none";
-            }
-            // Also filter the table live as user types
-            filterTable();
-          });
+                filterTable();
+              };
+              suggestionsBox.appendChild(div);
+            });
 
-          // Hide suggestions when clicking outside
-          document.addEventListener("click", function (e) {
-            if (!searchInput.contains(e.target)) {
-              suggestionsBox.style.display = "none";
-            }
-          });
-        }
-
-        // --- Auto-filter from URL parameter ---
-        const urlParams = new URLSearchParams(window.location.search);
-        const exerciseFilter = urlParams.get("exercise");
-
-        if (exerciseFilter && searchInput) {
-          // Set the search input value to the exercise from the URL
-          searchInput.value = exerciseFilter;
-          // Trigger the filter function
+          suggestionsBox.style.display = value ? "block" : "none";
           filterTable();
-        }
+        });
       });
     </script>
   </body>

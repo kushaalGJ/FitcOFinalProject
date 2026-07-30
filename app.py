@@ -23,6 +23,9 @@ import csv
 import os
 from functools import wraps
 import queue
+from ai_engine import generate_ai_reply
+
+
 
 app = Flask(__name__)
 # Necessary for session management
@@ -36,12 +39,20 @@ if not os.path.exists(UPLOAD_FOLDER):
     os.makedirs(UPLOAD_FOLDER)
 
 # --- MySQL Database Connection ---
-db = mysql.connector.connect(
-    host="localhost",
-    user="root",
-    password="Mokshith15@",
-    database="fitness_tracker"
-)
+def get_db():
+    try:
+        conn = mysql.connector.connect(
+            host="localhost",
+            user="root",
+            password="Kush@2005",
+            database="fitness_tracker",
+            autocommit=False
+        )
+        print("✅ DB connection successful")
+        return conn
+    except Exception as e:
+        print(f"❌ DB connection failed: {e}")
+        return None
 
 
 def allowed_file(filename):
@@ -503,7 +514,9 @@ def inject_user():
 @app.route('/dashboard_data')
 def dashboard_data():
     """Provides a single endpoint for all dynamic dashboard data."""
+    db = get_db()
     cursor = db.cursor(dictionary=True)
+
     """Provides dynamic data for the dashboard — includes daily summary + accuracy."""
     global stats, workout_start_time, is_workout_active
 
@@ -562,6 +575,8 @@ def dashboard_data():
     except Exception as e:
         print("⚠️ Error fetching daily summary:", e)
     cursor.close()
+    db.close()
+
 
     return jsonify({
         "live_summary": {
@@ -586,7 +601,9 @@ def dashboard_data():
 @login_required
 def select_exercise():
     """Renders the page for selecting an exercise."""
+    db = get_db()
     cursor = db.cursor(dictionary=True)
+
     user_id = session['user_id']
     cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
     user = cursor.fetchone()
@@ -634,68 +651,63 @@ def select_exercise():
         exercise['last_performed'] = last_performed.get(
             exercise['name'], 'Never')
     cursor.close()
-    return render_template('dashboard.html', exercises=available_exercises, config=app.config['APP_CONFIG'], user=user)
+    db.close()
 
+    return render_template('dashboard.html', exercises=available_exercises, config=app.config['APP_CONFIG'], user=user)
 
 @app.route('/new_dashboard')
 @login_required
 def new_dashboard():
-    """Renders the new dashboard with charts and history."""
+    db = get_db()
     cursor = db.cursor(dictionary=True)
+
     user_id = session['user_id']
+
     cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
     user = cursor.fetchone()
 
-    # 1️⃣ Total available workouts
     cursor.execute("SELECT COUNT(*) AS total_workouts FROM exercise_targets")
-    workouts = cursor.fetchone()['total_workouts']
-
-    # 2️⃣ Today's reps, sets, duration, and calories
-    cursor.execute(
-        "SELECT SUM(total_reps) AS total_reps FROM sessions WHERE user_id = %s AND DATE(date_time) = CURDATE()",
-        (user_id,)
-    )
-    reps_result = cursor.fetchone()
-    total_reps = reps_result['total_reps'] if reps_result and reps_result['total_reps'] is not None else 0
-
-    cursor.execute(
-        """
-        SELECT COUNT(*) AS total_sets
-        FROM sessions
-        WHERE user_id = %s
-        AND DATE(date_time) = CURDATE()
-    """, (user_id,))
-    total_sets = cursor.fetchone()['total_sets']
+    total_workouts = cursor.fetchone()['total_workouts']
 
     cursor.execute("""
-        SELECT IFNULL(SUM(duration_seconds), 0) AS total_duration
+        SELECT IFNULL(SUM(total_reps), 0) AS total_reps
         FROM sessions
-        WHERE user_id = %s
-        AND DATE(date_time) = CURDATE()
+        WHERE user_id = %s AND DATE(date_time) = CURDATE()
     """, (user_id,))
-    total_duration = cursor.fetchone()['total_duration']
+    total_reps = cursor.fetchone()['total_reps']
 
-    calories = round(float(total_reps) * 0.35, 1)  # basic estimate
+    total_calories = round(float(total_reps) * 0.35, 1)
 
-    # 3️⃣ Calculate accuracy from today's sessions
+
     cursor.execute("""
         SELECT IFNULL(AVG(form_accuracy), 0) AS avg_accuracy
         FROM sessions
         WHERE user_id = %s AND DATE(date_time) = CURDATE()
     """, (user_id,))
-    accuracy = round(cursor.fetchone()['avg_accuracy'] or 0, 1)
+    accuracy = round(cursor.fetchone()['avg_accuracy'], 1)
 
     cursor.close()
+    db.close()
+
+    # ✅ THIS IS WHAT WAS MISSING
+    live = {
+        "reps": stats.get("total", 0),
+        "sets": 1,
+        "duration": "Live",
+        "progress": stats.get("progress", 0)
+    }
+
     return render_template(
-        'new_dashboard.html',
+        "new_dashboard.html",
         user=user,
-        workouts=workouts,
+        total_workouts=total_workouts,
         total_reps=total_reps,
-        total_sets=total_sets,
-        total_duration=total_duration,
-        calories=calories,
-        accuracy=accuracy
+        total_calories=total_calories,
+        accuracy=accuracy,
+        live=live
     )
+
+
 
 
 @app.route('/settings', methods=['GET', 'POST'])
@@ -764,7 +776,9 @@ def video_feed():
 @login_required
 def history():
     history_data = []
+    db = get_db()
     cursor = db.cursor(dictionary=True)
+
     unique_exercises = set()
 
     try:
@@ -804,6 +818,7 @@ def history():
     except Exception as e:
         print(f"❌ Error fetching user history: {e}")
     cursor.close()
+    db.close()
 
     return render_template(
         'history.html',
@@ -867,13 +882,16 @@ def start_workout():
 
 
 def store_session_in_db(exercise_handler, user_id, exercise_name='squats'):
-    """
-    Stores session data in MySQL and generates custom feedback based on
-    deviation from target/ideal angles in the 'exercise_targets' table.
-    Works for both Squats and Bicep Curls.
-    """
+    db = None
+    cursor = None
+
     try:
+        # ✅ CREATE DB CONNECTION HERE
+        db = get_db()
         cursor = db.cursor(dictionary=True)
+
+
+
         if exercise_handler is None:
             print("store_session_in_db: exercise_handler is None -> skipping.")
             return {}
@@ -881,13 +899,14 @@ def store_session_in_db(exercise_handler, user_id, exercise_name='squats'):
         summary = exercise_handler.get_session_summary()
         print(f"store_session_in_db summary for {exercise_name}:", summary)
 
-        # ✅ 1. Fetch exercise details and targets
         form_accuracy = summary.get("form_accuracy", 0)
         num_errors = len(summary.get("rep_issues", []))
 
+        # 1️⃣ Fetch exercise details
         cursor.execute("""
             SELECT exercise_id, ideal_angle, target_angle
-            FROM exercise_targets WHERE exercise_name = %s
+            FROM exercise_targets
+            WHERE exercise_name = %s
         """, (exercise_name,))
         row = cursor.fetchone()
         if not row:
@@ -895,124 +914,89 @@ def store_session_in_db(exercise_handler, user_id, exercise_name='squats'):
             return {}
 
         exercise_id = row['exercise_id']
-        ideal_angle = row['ideal_angle']
         target_angle = row['target_angle']
 
-        # ✅ 2. Gather recorded angles (knee or elbow)
+        # 2️⃣ Calculate avg angle
         angle_key = 'knee_angle' if exercise_name == 'squats' else 'elbow_angle'
-        angles = [r[angle_key] for r in getattr(
-            exercise_handler, 'recording', []) if r.get(angle_key) is not None]
+        angles = [
+            r[angle_key]
+            for r in getattr(exercise_handler, 'recording', [])
+            if r.get(angle_key) is not None
+        ]
         avg_angle = float(np.mean(angles)) if angles else None
 
-        duration_seconds = summary.get('session_time_sec', 0)
+        duration_seconds = int(summary.get('session_time_sec', 0))
         total_reps = summary.get('total_reps', 0)
 
-        # ✅ 3. Fetch previous valid session BEFORE inserting the new one
+        # 3️⃣ Fetch previous session accuracy
         cursor.execute("""
             SELECT form_accuracy FROM sessions
-            WHERE user_id=%s AND exercise_id=%s 
-              AND form_accuracy IS NOT NULL
+            WHERE user_id=%s AND exercise_id=%s
             ORDER BY date_time DESC LIMIT 1
         """, (user_id, exercise_id))
         last = cursor.fetchone()
+        last_accuracy = last['form_accuracy'] if last else None
 
-        if last:
-            last_accuracy = last['form_accuracy']
-            print(
-                f"📋 Compared with previous session: form_accuracy={last_accuracy}")
-        else:
-            last_accuracy = None
-            print("ℹ️ No previous valid session found — treating this as baseline.")
-
-        # ✅ 4. Compute improvement percent BEFORE saving
         improvement_percent = calculate_bounded_improvement(
-            form_accuracy, last_accuracy)
-        print(
-            f"📊 Improvement Debug: current={form_accuracy}, previous={last_accuracy}, final={improvement_percent}"
+            form_accuracy, last_accuracy
         )
 
-        # ✅ 4.1 Edge Case: Handle first-time (baseline) session
-        if last_accuracy is None or last_accuracy <= 0:
-            improvement_percent = 0
-            baseline_feedback = (
-                "🏁 Baseline session — great start! Future sessions will show improvement."
-            )
-            feedback = baseline_feedback
-        else:
-            # ✅ 5. Generate Smart Feedback
-            feedback = "Good session!"
-            improvement_percent = calculate_bounded_improvement(
-                form_accuracy, last_accuracy)
+        feedback = "Good session!"
 
-            if avg_angle:
-                diff = avg_angle - target_angle
-                diff_percent = (diff / target_angle) * 100
-
-                # For squats (higher angle = shallower depth)
-                if exercise_name == 'squats':
-                    if avg_angle > target_angle + 10:
-                        feedback = (f"Your average squat depth is {abs(diff_percent):.1f}% shallower "
-                                    f"than ideal. Aim for around {target_angle:.1f}° at the bottom.")
-                    elif avg_angle < target_angle - 10:
-                        feedback = (f"Excellent depth! You went {abs(diff_percent):.1f}% deeper "
-                                    f"than target — great control!")
-                    else:
-                        feedback = (f"Ideal: {target_angle:.1f}°, Your Avg: {avg_angle:.1f}° — "
-                                    "Excellent form!")
-
-                # For curls (lower angle = better flexion)
-                elif exercise_name == 'bicep_curls':
-                    if avg_angle > target_angle + 10:
-                        feedback = (f"Try curling higher! Ideal bottom angle: {target_angle:.1f}°, "
-                                    f"Your Avg: {avg_angle:.1f}° ({abs(diff_percent):.1f}% above ideal).")
-                    elif avg_angle < target_angle - 10:
-                        feedback = (
-                            f"Perfect contraction! You’re {abs(diff_percent):.1f}% beyond target range — keep it up!")
-                    else:
-                        feedback = (f"Ideal: {target_angle:.1f}°, Your Avg: {avg_angle:.1f}° — "
-                                    "Good range of motion!")
-
-        # ✅ 6. Save session summary to DB
+        # 4️⃣ Insert session
         cursor.execute("""
-            INSERT INTO sessions (user_id, exercise_id, date_time, total_reps, avg_angle,
-                                  improvement_percent, feedback, duration_seconds, form_accuracy)
+            INSERT INTO sessions (
+                user_id, exercise_id, date_time,
+                total_reps, avg_angle,
+                improvement_percent, feedback,
+                duration_seconds, form_accuracy
+            )
             VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s)
-        """, (user_id, exercise_id, total_reps, avg_angle,
-              improvement_percent, feedback, duration_seconds, form_accuracy))
-        db.commit()
+        """, (
+            user_id, exercise_id,
+            total_reps, avg_angle,
+            improvement_percent, feedback,
+            duration_seconds, form_accuracy
+        ))
+
         session_id = cursor.lastrowid
 
-        # ✅ 7. Store per-rep data (angle history)
+        # 5️⃣ Insert rep data
+        recording = getattr(exercise_handler, 'recording', [])
+        print(f"Recording length: {len(recording)}")
         rep_count = 0
-        for i, r in enumerate(getattr(exercise_handler, 'recording', []), start=1):
+        for i, r in enumerate(recording, start=1):
             if r.get(angle_key):
                 cursor.execute("""
                     INSERT INTO rep_data (session_id, rep_number, angle, timestamp)
                     VALUES (%s, %s, %s, NOW())
                 """, (session_id, i, r[angle_key]))
                 rep_count += 1
-        db.commit()
 
-        print(f"✅ Stored {exercise_name} session ID {session_id}: "
-              f"{total_reps} reps, avg {avg_angle}°, feedback: {feedback}")
+        db.commit()
+        print(f"✅ Stored session {session_id} successfully with {rep_count} rep records")
 
         return {
             "session_id": session_id,
+            "total_reps": total_reps,
             "avg_angle": avg_angle,
             "improvement_percent": improvement_percent,
             "feedback": feedback,
-            "total_reps": total_reps,
-            "target_angle": target_angle,
             "accuracy": round(form_accuracy, 1),
             "num_errors": num_errors
         }
 
     except Exception as e:
         print("❌ DB Error in store_session_in_db:", e)
-        db.rollback()
+        if db:
+            db.rollback()
         return {}
+
     finally:
-        cursor.close()
+        if cursor:
+            cursor.close()
+        if db:
+            db.close()
 
 
 @app.route('/stop', methods=['POST'])
@@ -1049,12 +1033,26 @@ def stop_exercise():
         print(
             f"Attempting to save session: exercise={exercise_name}, reps={total_reps}, duration={round(duration)}s")
 
-        if exercise_handler:
+        MIN_REPS = 3        # avoid accidental sessions
+        MIN_DURATION = 5   # seconds
+
+        duration = time.time() - workout_start_time if workout_start_time else 0
+        total_reps = stats.get("total", 0)
+
+        if exercise_handler and total_reps >= MIN_REPS and duration >= MIN_DURATION:
             print(f"Analyzing and saving {exercise_name_at_stop} session...")
             session_info = store_session_in_db(
-                exercise_handler, user_id=session['user_id'], exercise_name=exercise_name_at_stop)
+                exercise_handler,
+                user_id=session['user_id'],
+                exercise_name=exercise_name_at_stop
+            )
         else:
-            print("No valid exercise handler, skipping DB save.")
+            print(
+                f"⏭ Skipping DB save "
+                f"(handler={exercise_handler is not None}, "
+                f"reps={total_reps}, duration={round(duration)}s)"
+            )
+
 
         # Optional CSV backup (disabled by default)
         if ENABLE_CSV_BACKUP:
@@ -1241,7 +1239,9 @@ def release_camera_route():
 @login_required
 def delete_entry():
     try:
+        db = get_db()
         cursor = db.cursor(dictionary=True)
+
         data = request.get_json()
         timestamp_to_delete = data.get('timestamp')
 
@@ -1269,6 +1269,9 @@ def delete_entry():
         cursor.execute(
             "DELETE FROM sessions WHERE session_id = %s", (session_id,))
         db.commit()
+        cursor.close()
+        db.close()
+
 
         print(f"🗑 Deleted session ID {session_id} successfully.")
         return jsonify({"status": "success", "message": "Entry deleted from database"})
@@ -1285,6 +1288,7 @@ def delete_entry():
 def register():
     if request.method == 'POST':
         username = request.form['username']
+        db = get_db()
         cursor = db.cursor(dictionary=True)
         password = request.form['password']
         nickname = request.form.get('nickname', username)
@@ -1304,13 +1308,18 @@ def register():
 
         hashed_pw = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt())
 
+        print(f"🔄 Attempting to insert user: {username}")
         cursor.execute("""
             INSERT INTO users (username, password, nickname, age, height, weight, level, email)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """, (username, hashed_pw.decode('utf-8'), nickname, age, height, weight, level, email))
         db.commit()
-
+        print("✅ User inserted successfully")
         cursor.close()
+        db.close()
+
+
+        
         flash('Account created successfully! Please login.', 'success')
         return redirect(url_for('login'))
     return render_template('register.html')
@@ -1319,6 +1328,7 @@ def register():
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
+        db = get_db()
         cursor = db.cursor(dictionary=True)
         username = request.form['username']
         password = request.form['password']
@@ -1332,9 +1342,11 @@ def login():
             session['nickname'] = user['nickname'] or user['username']
             flash(f"Welcome, {session['nickname']}!", 'success')
             cursor.close()
+            db.close()
             return redirect(url_for('new_dashboard'))
         else:
             cursor.close()
+            db.close()
             flash('Invalid username or password', 'danger')
     return render_template('login.html')
 
@@ -1349,7 +1361,9 @@ def logout():
 @app.route('/profile', methods=['GET', 'POST'])
 @login_required
 def profile():
+    db = get_db()
     cursor = db.cursor(dictionary=True)
+
     user_id = session['user_id']
     cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
     user = cursor.fetchone()
@@ -1411,8 +1425,35 @@ def profile():
         return redirect(url_for('profile'))
 
     cursor.close()
+    db.close()
     return render_template('profile.html', user=user, bmi=bmi, bmi_category=bmi_category, bmi_color=bmi_color)
 
 
+@app.route("/chat", methods=["POST"])
+def chat():
+    data = request.get_json()
+    message = data.get("message", "").strip()
+
+    if not message:
+        return jsonify({"reply": "Please ask a valid question."})
+
+    user_profile = {
+        "age": 22,
+        "weight": 68,
+        "height": 170,
+        "goal": "muscle_gain",
+        "level": "beginner"
+    }
+
+    reply = generate_ai_reply(message, user_profile)
+    return jsonify({"reply": reply})
+
+
+
+
 if __name__ == "__main__":
-    app.run(debug=False, threaded=True)
+    app.run(debug=True)
+
+
+
+
